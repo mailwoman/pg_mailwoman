@@ -155,20 +155,26 @@ jobs:
       - name: Start PostgreSQL 17 and verify PostGIS + pg_mailwoman + companion worker
         run: |
           set -euo pipefail
-          sudo pg_ctlcluster 17 main start
-          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE runner SUPERUSER LOGIN;"
-          sudo -u postgres createdb -O runner mailwoman_test
+          PG17_BIN=/usr/lib/postgresql/17/bin
+          rm -rf /tmp/pg17-data /tmp/pg17-sock
+          mkdir -p /tmp/pg17-sock
+          "$PG17_BIN/initdb" -D /tmp/pg17-data --auth=trust --username=runner
+          "$PG17_BIN/pg_ctl" -D /tmp/pg17-data -l /tmp/pg17.log -o "-p 54321 -k /tmp/pg17-sock" start
+          trap '"$PG17_BIN/pg_ctl" -D /tmp/pg17-data stop -m fast || true' EXIT
 
-          export PGDATABASE=mailwoman_test
+          export PGHOST=/tmp/pg17-sock
+          export PGPORT=54321
           export PGUSER=runner
+          export PGDATABASE=mailwoman_test
 
-          psql -v ON_ERROR_STOP=1 -c "CREATE EXTENSION postgis;"
-          psql -v ON_ERROR_STOP=1 -c "CREATE EXTENSION pg_mailwoman;"
-          psql -v ON_ERROR_STOP=1 -f companion/schema.sql
-          psql -v ON_ERROR_STOP=1 -f sql/immutable-wrapper-example.sql
+          "$PG17_BIN/createdb" mailwoman_test
+          "$PG17_BIN/psql" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION postgis;"
+          "$PG17_BIN/psql" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION pg_mailwoman;"
+          "$PG17_BIN/psql" -v ON_ERROR_STOP=1 -f companion/schema.sql
+          "$PG17_BIN/psql" -v ON_ERROR_STOP=1 -f sql/immutable-wrapper-example.sql
 
           # Verify in-database neural parsing, volatility, and version-pinned wrapper
-          psql -v ON_ERROR_STOP=1 <<'SQL'
+          "$PG17_BIN/psql" -v ON_ERROR_STOP=1 <<'SQL'
           SET mailwoman.model_dir = '/tmp/mw-synthetic';
 
           DO $$
@@ -213,7 +219,7 @@ jobs:
           SQL
 
           # Run companion/worker.mjs against a local mock /v1/geocode server and verify geometry(Point, 4326)
-          node - <<'JS'
+          node --input-type=module - <<'JS'
           import http from "node:http";
           import { execFile } from "node:child_process";
           import { promisify } from "node:util";
@@ -250,6 +256,8 @@ jobs:
             const { stdout, stderr } = await execFileAsync(process.execPath, [
               "companion/worker.mjs",
               "--once",
+              "--psql",
+              "/usr/lib/postgresql/17/bin/psql",
               "--mailwoman-url",
               `http://127.0.0.1:${port}`,
             ]);
@@ -260,7 +268,7 @@ jobs:
           }
           JS
 
-          psql -v ON_ERROR_STOP=1 <<'SQL'
+          "$PG17_BIN/psql" -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
           DECLARE
               r record;
