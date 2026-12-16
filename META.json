@@ -1,0 +1,52 @@
+{
+	"name": "pg_mailwoman",
+	"abstract": "Global postal-address parsing in PostgreSQL and PostGIS via Mailwoman's pure-Rust neural parser",
+	"description": "PostgreSQL pgrx extension exposing Mailwoman's pure-Rust neural postal-address parser (mw_parse_address, mw_normalize_address, mw_model_version) alongside an asynchronous PostGIS geocoding companion.",
+	"version": "0.1.0",
+	"maintainer": ["Teffen Ellis <hello@sister.software>"],
+	"license": {
+		"AGPL-3.0-only OR LicenseRef-Commercial": "https://github.com/mailwoman/pg_mailwoman/blob/main/LICENSE"
+	},
+	"prereqs": {
+		"runtime": {
+			"requires": {
+				"PostgreSQL": "14.0.0"
+			},
+			"recommends": {
+				"postgis": "3.0.0"
+			}
+		}
+	},
+	"provides": {
+		"pg_mailwoman": {
+			"file": "pg_mailwoman.control",
+			"docfile": "README.md",
+			"version": "0.1.0",
+			"abstract": "Global postal-address parsing in PostgreSQL via Mailwoman pure-Rust neural inference"
+		}
+	},
+	"resources": {
+		"bugtracker": {
+			"web": "https://github.com/mailwoman/pg_mailwoman/issues"
+		},
+		"repository": {
+			"url": "https://github.com/mailwoman/pg_mailwoman.git",
+			"web": "https://github.com/mailwoman/pg_mailwoman",
+			"type": "git"
+		}
+	},
+	"generated_by": "Mailwoman contributors",
+	"meta-spec": {
+		"version": "1.0.0",
+		"url": "https://pgxn.org/meta/spec.txt"
+	},
+	"tags": [
+		"address",
+		"postal",
+		"parser",
+		"geocoding",
+		"postgis",
+		"pgrx",
+		"rust"
+	]
+}

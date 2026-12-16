@@ -1,0 +1,6 @@
+comment = 'pg_mailwoman: Global postal-address parsing in PostgreSQL via Mailwoman pure-Rust neural inference'
+default_version = '@CARGO_VERSION@'
+module_pathname = '$libdir/pg_mailwoman'
+relocatable = false
+superuser = true
+trusted = false

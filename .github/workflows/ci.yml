@@ -1,0 +1,297 @@
+# SPDX-FileCopyrightText: Teffen Ellis and Mailwoman contributors
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  PGRX_VERSION: "0.19.5"
+
+jobs:
+  lint:
+    name: Format, JS syntax, and metadata
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Check companion worker syntax
+        run: node --check companion/worker.mjs
+      - name: Validate PGXN META.json
+        run: jq empty META.json
+
+  pgrx-test:
+    name: pgrx test (pg${{ matrix.pg }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [14, 15, 16, 17, 18]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pg${{ matrix.pg }}
+
+      - name: Install PostgreSQL ${{ matrix.pg }} and build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates clang curl gnupg libclang-dev libssl-dev lsb-release pkg-config
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            postgresql-${{ matrix.pg }} \
+            postgresql-server-dev-${{ matrix.pg }}
+          sudo systemctl stop postgresql || true
+          sudo chown -R "$(id -u):$(id -g)" \
+            /usr/lib/postgresql/${{ matrix.pg }}/lib \
+            /usr/share/postgresql/${{ matrix.pg }}/extension
+
+      - name: Cache cargo-pgrx ${{ env.PGRX_VERSION }}
+        id: cache-pgrx
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-pgrx
+          key: cargo-pgrx-${{ runner.os }}-${{ env.PGRX_VERSION }}
+
+      - name: Install cargo-pgrx ${{ env.PGRX_VERSION }}
+        if: steps.cache-pgrx.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-pgrx --version "${PGRX_VERSION}"
+
+      - name: Initialize pgrx for PostgreSQL ${{ matrix.pg }}
+        run: cargo pgrx init --pg${{ matrix.pg }}=/usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config
+
+      - name: Run clippy
+        env:
+          PGRX_PG_CONFIG_PATH: /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config
+        run: cargo clippy --no-default-features --features "pg${{ matrix.pg }} pg_test" --tests --examples -- -D warnings
+
+      - name: Run cargo pgrx test pg${{ matrix.pg }}
+        run: cargo pgrx test pg${{ matrix.pg }}
+
+  postgis-integration:
+    name: PostGIS + companion integration (pg17)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: postgis-pg17
+
+      - name: Install PostgreSQL 17, PostGIS 3, and build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates clang curl gnupg libclang-dev libssl-dev lsb-release pkg-config
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            postgresql-17 \
+            postgresql-server-dev-17 \
+            postgresql-17-postgis-3 \
+            postgresql-17-postgis-3-scripts
+
+      - name: Cache cargo-pgrx ${{ env.PGRX_VERSION }}
+        id: cache-pgrx
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-pgrx
+          key: cargo-pgrx-${{ runner.os }}-${{ env.PGRX_VERSION }}
+
+      - name: Install cargo-pgrx ${{ env.PGRX_VERSION }}
+        if: steps.cache-pgrx.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-pgrx --version "${PGRX_VERSION}"
+
+      - name: Initialize pgrx and package pg_mailwoman for PostgreSQL 17
+        run: |
+          set -euo pipefail
+          cargo pgrx init --pg17=/usr/lib/postgresql/17/bin/pg_config
+          cargo pgrx package --pg-config /usr/lib/postgresql/17/bin/pg_config --out-dir /tmp/pg_mailwoman_pkg
+          sudo cp /tmp/pg_mailwoman_pkg/usr/lib/postgresql/17/lib/pg_mailwoman.so /usr/lib/postgresql/17/lib/
+          sudo cp /tmp/pg_mailwoman_pkg/usr/share/postgresql/17/extension/pg_mailwoman* /usr/share/postgresql/17/extension/
+
+      - name: Generate synthetic MWN1 model fixture
+        env:
+          PGRX_PG_CONFIG_PATH: /usr/lib/postgresql/17/bin/pg_config
+        run: |
+          set -euo pipefail
+          cargo run --no-default-features --features "pg17 pg_test" --example gen_synthetic_model -- /tmp/mw-synthetic
+          chmod -R a+rX /tmp/mw-synthetic
+
+      - name: Start PostgreSQL 17 and verify PostGIS + pg_mailwoman + companion worker
+        run: |
+          set -euo pipefail
+          sudo pg_ctlcluster 17 main start
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE runner SUPERUSER LOGIN;"
+          sudo -u postgres createdb -O runner mailwoman_test
+
+          export PGDATABASE=mailwoman_test
+          export PGUSER=runner
+
+          psql -v ON_ERROR_STOP=1 -c "CREATE EXTENSION postgis;"
+          psql -v ON_ERROR_STOP=1 -c "CREATE EXTENSION pg_mailwoman;"
+          psql -v ON_ERROR_STOP=1 -f companion/schema.sql
+          psql -v ON_ERROR_STOP=1 -f sql/immutable-wrapper-example.sql
+
+          # Verify in-database neural parsing, volatility, and version-pinned wrapper
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          SET mailwoman.model_dir = '/tmp/mw-synthetic';
+
+          DO $$
+          DECLARE
+              v_ver text;
+              v_parsed jsonb;
+              v_vol char;
+              v_par char;
+              v_wrap_vol char;
+              v_id bigint;
+          BEGIN
+              v_ver := mw_model_version();
+              IF v_ver <> '0.0.0-synthetic' THEN
+                  RAISE EXCEPTION 'unexpected mw_model_version: %', v_ver;
+              END IF;
+
+              v_parsed := mw_parse_address('350 5th Ave, New York, NY 10118');
+              IF v_parsed->>'raw' <> '350 5th Ave, New York, NY 10118' THEN
+                  RAISE EXCEPTION 'unexpected raw field: %', v_parsed;
+              END IF;
+              IF jsonb_array_length(v_parsed->'spans') < 1 THEN
+                  RAISE EXCEPTION 'expected non-empty spans: %', v_parsed;
+              END IF;
+
+              SELECT provolatile, proparallel INTO v_vol, v_par
+              FROM pg_proc WHERE proname = 'mw_parse_address' ORDER BY oid DESC LIMIT 1;
+              IF v_vol <> 's' OR v_par <> 's' THEN
+                  RAISE EXCEPTION 'mw_parse_address must be STABLE PARALLEL SAFE, got vol=% par=%', v_vol, v_par;
+              END IF;
+
+              SELECT provolatile INTO v_wrap_vol
+              FROM pg_proc WHERE proname = 'mw_parse_address_v12_6_0' ORDER BY oid DESC LIMIT 1;
+              IF v_wrap_vol <> 'i' THEN
+                  RAISE EXCEPTION 'wrapper must be IMMUTABLE, got %', v_wrap_vol;
+              END IF;
+
+              v_id := mw_enqueue_geocode('350 5th Ave, New York, NY 10118', 'en-US', true);
+              IF v_id IS NULL THEN
+                  RAISE EXCEPTION 'mw_enqueue_geocode returned NULL';
+              END IF;
+          END $$;
+          SQL
+
+          # Run companion/worker.mjs against a local mock /v1/geocode server and verify geometry(Point, 4326)
+          node - <<'JS'
+          import http from "node:http";
+          import { execFile } from "node:child_process";
+          import { promisify } from "node:util";
+
+          const execFileAsync = promisify(execFile);
+
+          const server = http.createServer(async (req, res) => {
+            if (req.method === "POST" && req.url === "/v1/geocode") {
+              let body = "";
+              for await (const chunk of req) body += chunk;
+              const parsed = JSON.parse(body);
+              res.writeHead(200, { "content-type": "application/json" });
+              res.end(JSON.stringify({
+                input: parsed.address,
+                lat: 40.7484405,
+                lon: -73.9856644,
+                resolution_tier: "address_point",
+                house_number: "350",
+                street: "5th Ave",
+                locality: "New York",
+                region: "NY",
+                postcode: "10118",
+                countryCode: "US",
+              }));
+              return;
+            }
+            res.writeHead(404);
+            res.end();
+          });
+
+          await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+          const { port } = server.address();
+          try {
+            const { stdout, stderr } = await execFileAsync(process.execPath, [
+              "companion/worker.mjs",
+              "--once",
+              "--mailwoman-url",
+              `http://127.0.0.1:${port}`,
+            ]);
+            console.log(stdout.trim());
+            if (stderr.trim()) console.error(stderr.trim());
+          } finally {
+            server.close();
+          }
+          JS
+
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+              r record;
+          BEGIN
+              SELECT
+                  status,
+                  resolution_tier,
+                  ST_SRID(geom) AS srid,
+                  ST_GeometryType(geom) AS geom_type,
+                  round(ST_X(geom)::numeric, 4) AS lon,
+                  round(ST_Y(geom)::numeric, 4) AS lat,
+                  parsed_components->>'postcode' AS postcode
+              INTO r
+              FROM mailwoman_geocode_queue
+              ORDER BY id DESC
+              LIMIT 1;
+
+              IF r.status <> 'done' THEN
+                  RAISE EXCEPTION 'expected status=done, got %', r.status;
+              END IF;
+              IF r.resolution_tier <> 'address_point' THEN
+                  RAISE EXCEPTION 'expected resolution_tier=address_point, got %', r.resolution_tier;
+              END IF;
+              IF r.srid <> 4326 OR r.geom_type <> 'ST_Point' THEN
+                  RAISE EXCEPTION 'expected geometry(Point, 4326), got srid=% type=%', r.srid, r.geom_type;
+              END IF;
+              IF r.lon <> -73.9857 OR r.lat <> 40.7484 THEN
+                  RAISE EXCEPTION 'unexpected coordinates lon=% lat=%', r.lon, r.lat;
+              END IF;
+              IF r.postcode <> '10118' THEN
+                  RAISE EXCEPTION 'expected postcode=10118, got %', r.postcode;
+              END IF;
+          END $$;
+          SQL
