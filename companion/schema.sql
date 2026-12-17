@@ -5,7 +5,7 @@
 --
 -- Provides a global complement to `postgis_tiger_geocoder`: rows are queued in PostgreSQL,
 -- claimed concurrently with `FOR UPDATE SKIP LOCKED` by `companion/worker.mjs`, resolved
--- against `mailwoman serve` (`POST /v1/geocode`), and written back as permanent WGS84
+-- against `mailwoman serve` (`POST /geocode`), and written back as permanent WGS84
 -- `geometry(Point, 4326)` points plus structured `jsonb` components.
 
 CREATE EXTENSION IF NOT EXISTS postgis;

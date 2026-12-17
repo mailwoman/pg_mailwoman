@@ -6,7 +6,7 @@
  * Zero-dependency PostGIS enrichment worker for `mailwoman_geocode_queue`.
  *
  * Polls pending rows with `FOR UPDATE SKIP LOCKED`, resolves each address through
- * `mailwoman serve` (`POST /v1/geocode`), and persists permanent WGS84
+ * `mailwoman serve` (`POST /geocode`), and persists permanent WGS84
  * `ST_SetSRID(ST_MakePoint(lon, lat), 4326)` geometries plus structured `jsonb`
  * components back into PostgreSQL.
  *
@@ -40,7 +40,7 @@ if (opts.help) {
 
 Options:
   --database-url <url>      PostgreSQL connection string (default: $DATABASE_URL or libpq PG* env)
-  --mailwoman-url <url>     Base URL of mailwoman serve (default: $MAILWOMAN_URL or http://127.0.0.1:3000)
+  --mailwoman-url <url>     Base URL of mailwoman serve (default: $MAILWOMAN_URL or http://127.0.0.1:9895)
   --batch-size <n>          Maximum rows claimed per poll (default: 25)
   --poll-interval-ms <ms>   Sleep duration between empty polls (default: 1000)
   --psql <path>             Path to psql binary (default: psql)
@@ -53,7 +53,7 @@ const databaseUrl = opts["database-url"] ?? process.env.DATABASE_URL ?? "";
 const mailwomanUrl = (
 	opts["mailwoman-url"] ??
 	process.env.MAILWOMAN_URL ??
-	"http://127.0.0.1:3000"
+	"http://127.0.0.1:9895"
 ).replace(/\/+$/, "");
 const batchSize = Number.parseInt(opts["batch-size"], 10);
 const pollIntervalMs = Number.parseInt(opts["poll-interval-ms"], 10);
@@ -169,8 +169,10 @@ WHERE q.id = (payload.j->>'id')::bigint;
 	await runPsql(sql);
 }
 
+let geocodePath = "/geocode";
+
 async function geocodeAddress(rawAddress) {
-	const response = await fetch(`${mailwomanUrl}/v1/geocode`, {
+	const requestInit = {
 		method: "POST",
 		headers: {
 			"content-type": "application/json",
@@ -180,7 +182,17 @@ async function geocodeAddress(rawAddress) {
 			address: rawAddress,
 			include_tree: true,
 		}),
-	});
+	};
+
+	let response = await fetch(`${mailwomanUrl}${geocodePath}`, requestInit);
+	// Fall back once to legacy /v1/geocode for Mailwoman v12.x servers.
+	if (response.status === 404 && geocodePath === "/geocode") {
+		const legacyResponse = await fetch(`${mailwomanUrl}/v1/geocode`, requestInit);
+		if (legacyResponse.status !== 404) {
+			geocodePath = "/v1/geocode";
+			response = legacyResponse;
+		}
+	}
 
 	if (!response.ok) {
 		const bodyText = await response.text().catch(() => "");

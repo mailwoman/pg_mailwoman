@@ -218,7 +218,7 @@ jobs:
           END $$;
           SQL
 
-          # Run companion/worker.mjs against a local mock /v1/geocode server and verify geometry(Point, 4326)
+          # Run companion/worker.mjs against a local mock /geocode server and verify geometry(Point, 4326)
           node --input-type=module - <<'JS'
           import http from "node:http";
           import { execFile } from "node:child_process";
@@ -227,7 +227,7 @@ jobs:
           const execFileAsync = promisify(execFile);
 
           const server = http.createServer(async (req, res) => {
-            if (req.method === "POST" && req.url === "/v1/geocode") {
+            if (req.method === "POST" && req.url === "/geocode") {
               let body = "";
               for await (const chunk of req) body += chunk;
               const parsed = JSON.parse(body);

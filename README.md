@@ -8,7 +8,7 @@ PostgreSQL and PostGIS extension built with [`pgrx`](https://github.com/pgcentra
 - **Process-wide parser cache**: caches each loaded `Arc<mailwoman_parse::Parser>` per resolved model directory inside a `OnceLock<RwLock<HashMap<PathBuf, Arc<Parser>>>>` so per-row queries reuse loaded weights without reloading from disk.
 - **Safe function volatility by default**: `mw_parse_address` is declared `STABLE PARALLEL SAFE` (not `IMMUTABLE`) so model weight upgrades never silently corrupt expression indexes or generated columns.
 - **Deterministic case normalization (`mw_normalize_address`)**: declared `IMMUTABLE PARALLEL SAFE STRICT`, wrapping `mailwoman_parse::normalize_input_case`.
-- **PostGIS enrichment companion (`companion/`)**: `mailwoman_geocode_queue` table, triggers, `mw_enqueue_geocode()` helper, and a zero-dependency Node.js 24+ `FOR UPDATE SKIP LOCKED` worker (`companion/worker.mjs`) that calls `mailwoman serve` (`POST /v1/geocode`) and writes permanent WGS84 `geometry(Point, 4326)` points as a global complement to `postgis_tiger_geocoder`.
+- **PostGIS enrichment companion (`companion/`)**: `mailwoman_geocode_queue` table, triggers, `mw_enqueue_geocode()` helper, and a zero-dependency Node.js 24+ `FOR UPDATE SKIP LOCKED` worker (`companion/worker.mjs`) that calls `mailwoman serve` (`POST /geocode`) and writes permanent WGS84 `geometry(Point, 4326)` points as a global complement to `postgis_tiger_geocoder`.
 
 ## Supported PostgreSQL Versions
 
@@ -99,10 +99,10 @@ PostGIS ships `postgis_tiger_geocoder` for US TIGER/Line data, while global geoc
    ```sh
    node companion/worker.mjs \
      --database-url "$DATABASE_URL" \
-     --mailwoman-url http://127.0.0.1:3000
+     --mailwoman-url http://127.0.0.1:9895
    ```
 
-   Pass `--once` to drain the queue and exit (suitable for cron or CI). The worker claims pending rows with `FOR UPDATE SKIP LOCKED`, calls `POST /v1/geocode`, and writes permanent `ST_SetSRID(ST_MakePoint(lon, lat), 4326)` geometries (`geometry(Point, 4326)`) alongside `parsed_components` and `resolution_tier`.
+   Pass `--once` to drain the queue and exit (suitable for cron or CI). The worker claims pending rows with `FOR UPDATE SKIP LOCKED`, calls `POST /geocode`, and writes permanent `ST_SetSRID(ST_MakePoint(lon, lat), 4326)` geometries (`geometry(Point, 4326)`) alongside `parsed_components` and `resolution_tier`.
 
 ## Building, Testing, and Packaging
 
