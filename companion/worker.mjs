@@ -169,10 +169,8 @@ WHERE q.id = (payload.j->>'id')::bigint;
 	await runPsql(sql);
 }
 
-let geocodePath = "/geocode";
-
 async function geocodeAddress(rawAddress) {
-	const requestInit = {
+	const response = await fetch(`${mailwomanUrl}/geocode`, {
 		method: "POST",
 		headers: {
 			"content-type": "application/json",
@@ -182,17 +180,7 @@ async function geocodeAddress(rawAddress) {
 			address: rawAddress,
 			include_tree: true,
 		}),
-	};
-
-	let response = await fetch(`${mailwomanUrl}${geocodePath}`, requestInit);
-	// Fall back once to legacy /v1/geocode for Mailwoman v12.x servers.
-	if (response.status === 404 && geocodePath === "/geocode") {
-		const legacyResponse = await fetch(`${mailwomanUrl}/v1/geocode`, requestInit);
-		if (legacyResponse.status !== 404) {
-			geocodePath = "/v1/geocode";
-			response = legacyResponse;
-		}
-	}
+	});
 
 	if (!response.ok) {
 		const bodyText = await response.text().catch(() => "");
